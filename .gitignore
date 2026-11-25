@@ -51,3 +51,6 @@ example
 config
 # test output
 coverage/
+
+# personal bug report file
+BUGS.md
