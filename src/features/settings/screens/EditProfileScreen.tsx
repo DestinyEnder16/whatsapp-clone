@@ -9,8 +9,10 @@ import { useUpdateProfile } from '@/features/auth/api/useUpdateProfile';
 import { uploadProfileAvatar } from '@/services/media/profileAvatar';
 import {
   createClientUploadId,
+  discardUploadOperation,
   type SelectedMedia,
 } from '@/services/media/uploadMedia';
+import { findPendingUpload } from '@/services/media/uploadOperationStore';
 import { PhotoPickerModal } from '@/shared/components/PhotoPickerModal';
 import { useAppTheme } from '@/shared/hooks';
 import { toast } from '@/shared/utils/toast';
@@ -41,21 +43,37 @@ export function EditProfileScreen() {
   const { data: me } = useMe();
   const activeUser = me || user;
   const updateProfileMutation = useUpdateProfile();
+
+  // A profile photo this account started changing earlier that never finished
+  // (the upload or the assignment failed, or the app was closed): bring it
+  // back, so Save finishes it - without sending the file again if it already
+  // arrived - instead of silently reporting "Profile Updated".
+  const [unfinishedAvatar] = useState(() =>
+    findPendingUpload(useAuthStore.getState().user?.id, 'profile_avatar')
+  );
   const [name, setName] = useState(
     textValue(activeUser?.displayName) || 'Roberto William'
   );
   const [avatarUri, setAvatarUri] = useState(
-    textValue(activeUser?.avatarUrl) || DEFAULT_AVATAR
+    unfinishedAvatar?.media.uri ||
+      textValue(activeUser?.avatarUrl) ||
+      DEFAULT_AVATAR
   );
   const [selectedAvatar, setSelectedAvatar] = useState<SelectedMedia | null>(
-    null
+    unfinishedAvatar?.media ?? null
   );
   const [modalVisible, setModalVisible] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // Reused by a retry so an avatar transfer that already succeeded is not
   // repeated; replaced whenever a different photo is chosen.
-  const avatarUploadIdRef = useRef<string | undefined>(undefined);
+  const avatarUploadIdRef = useRef<string | undefined>(
+    unfinishedAvatar?.clientUploadId
+  );
+  // Shown until the restored photo has been saved or replaced.
+  const [showUnfinishedNotice, setShowUnfinishedNotice] = useState(
+    !!unfinishedAvatar
+  );
   const abortRef = useRef<AbortController | null>(null);
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -81,6 +99,7 @@ export function EditProfileScreen() {
       // Last check before the auth-store write.
       assertSessionOwnerCurrent(owner);
       avatarUploadIdRef.current = undefined;
+      setShowUnfinishedNotice(false);
       setUser(updatedUser);
       toast.success('Profile Updated', 'Your profile was saved successfully!');
       router.back();
@@ -119,7 +138,12 @@ export function EditProfileScreen() {
           className="absolute left-0 right-0 items-center"
           style={{ bottom: -68 }}
         >
-          <Pressable onPress={() => setModalVisible(true)}>
+          <Pressable
+            onPress={() => setModalVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Change profile photo"
+            accessibilityHint="Opens your photos to choose a new profile picture"
+          >
             <View
               className="w-[136px] h-[136px] rounded-full overflow-hidden"
               style={[
@@ -147,6 +171,20 @@ export function EditProfileScreen() {
           flexGrow: 1,
         }}
       >
+        {showUnfinishedNotice && (
+          <View
+            className="mb-5 px-4 py-3 rounded-2xl border"
+            style={{ borderColor: colors.primary, backgroundColor: colors.surface }}
+            accessible
+            accessibilityRole="alert"
+            accessibilityLabel="Your last profile photo change did not finish. Press Save to finish it."
+          >
+            <Text className="text-[14px]" style={{ color: colors.text }}>
+              Your last profile photo change did not finish. Press Save to
+              finish it.
+            </Text>
+          </View>
+        )}
         <Text className="text-[14px] mb-2" style={{ color: colors.text }}>
           Name
         </Text>
@@ -179,6 +217,9 @@ export function EditProfileScreen() {
         <Pressable
           onPress={handleSave}
           disabled={isSaving}
+          accessibilityRole="button"
+          accessibilityLabel="Save"
+          accessibilityState={{ disabled: isSaving, busy: isSaving }}
           className="w-full py-4 rounded-2xl items-center"
           style={{
             backgroundColor: colors.primary,
@@ -194,8 +235,14 @@ export function EditProfileScreen() {
         visible={modalVisible}
         onClose={() => setModalVisible(false)}
         onSelectPhoto={(media) => {
-          // A different photo is a different upload.
+          // A different photo is a different upload: forget the unfinished one
+          // (and its local copy) so it is not left behind.
+          const accountId = useAuthStore.getState().user?.id;
+          if (accountId && avatarUploadIdRef.current) {
+            discardUploadOperation(accountId, avatarUploadIdRef.current);
+          }
           avatarUploadIdRef.current = undefined;
+          setShowUnfinishedNotice(false);
           setSelectedAvatar(media);
           setAvatarUri(media.uri);
           setModalVisible(false);

@@ -41,15 +41,24 @@ jest.mock('expo-navigation-bar', () => ({
   NavigationBar: { setStyle: jest.fn() },
 }));
 jest.mock('expo-status-bar', () => ({ StatusBar: () => null }));
-jest.mock('expo-linking', () => ({
-  // Enough of Linking.parse: "scheme://chat/<id>?x=1" -> { path, queryParams }.
-  parse: (url: string) => {
-    const [rest, query = ''] = url.replace(/^[a-z0-9+.-]+:\/\//i, '').split('?');
-    return {
-      path: rest.replace(/^\/+/, ''),
-      queryParams: Object.fromEntries(new URLSearchParams(query)),
-    };
+// Expo's REAL link parser is used (a stub that returned a convenient shape once
+// hid how it actually splits "whatsappclone://chat/<id>"). It needs a few
+// expo-constants values, which the app's real runtime provides.
+jest.mock('expo-constants', () => ({
+  __esModule: true,
+  ExecutionEnvironment: {
+    Bare: 'bare',
+    Standalone: 'standalone',
+    StoreClient: 'storeClient',
   },
+  default: {
+    expoConfig: { scheme: 'whatsappclone' },
+    linkingUri: 'whatsappclone://',
+    executionEnvironment: 'bare',
+  },
+}));
+jest.mock('expo-linking', () => ({
+  ...jest.requireActual('expo-linking'),
   getInitialURL: jest.fn(() => Promise.resolve(null)),
   addEventListener: jest.fn(() => ({ remove: jest.fn() })),
 }));
@@ -291,6 +300,24 @@ describe('opening a chat link', () => {
     });
   });
 
+  // Expo's parser splits each link shape differently, so each is tested with
+  // the real parser: the chat must be remembered for all of them.
+  test.each([
+    ['custom scheme, two slashes', `whatsappclone://chat/${CHAT_ID}`],
+    ['custom scheme, three slashes', `whatsappclone:///chat/${CHAT_ID}`],
+    ['custom scheme with a query string', `whatsappclone://chat/${CHAT_ID}?from=share`],
+    ['universal https link', `https://chat.example.com/chat/${CHAT_ID}`],
+    ['universal https link under a prefix', `https://example.com/app/chat/${CHAT_ID}`],
+  ])('signed out: remembers the exact chat from a %s', async (_label, url) => {
+    restoreAuth(true, false);
+    await openLink(url);
+
+    expect(useNavigationStore.getState().pendingDestination).toMatchObject({
+      pathname: `/chat/${CHAT_ID}`,
+      conversationId: CHAT_ID,
+    });
+  });
+
   test('profile not finished: the chat in the link is kept', async () => {
     restoreAuth(false, true);
     await openLink(`whatsappclone://chat/${CHAT_ID}`);
@@ -310,6 +337,10 @@ describe('opening a chat link', () => {
     ['a malformed id', 'whatsappclone://chat/not-a-uuid'],
     ['a whitespace id', 'whatsappclone://chat/%20%20%20'],
     ['a different screen', `whatsappclone://settings/${CHAT_ID}`],
+    ['a chat link with no id', 'whatsappclone://chat'],
+    ['a chat link with an empty id', 'whatsappclone://chat/'],
+    ['a chat link with extra text on the id', `whatsappclone://chat/${CHAT_ID}-x`],
+    ['an https link to another page', `https://example.com/help/${CHAT_ID}`],
   ])('ignores %s', async (_label, url) => {
     restoreAuth(true, false);
     await openLink(url);

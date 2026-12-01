@@ -97,6 +97,33 @@ export function canMountPrivateScreens({
   return hasHydrated && isAuthenticated && profileComplete;
 }
 
+/** The parts of a link that Expo's `Linking.parse` returns. */
+export interface ParsedLink {
+  scheme?: string | null;
+  hostname?: string | null;
+  path?: string | null;
+}
+
+/**
+ * The conversation a parsed link points to, or null.
+ *
+ * Expo's parser splits links differently by shape, so reading `path` alone is
+ * not enough:
+ *   whatsappclone://chat/<id>    -> hostname "chat",        path "<id>"
+ *   whatsappclone:///chat/<id>   -> hostname null,          path "chat/<id>"
+ *   https://host/chat/<id>       -> hostname "host",        path "chat/<id>"
+ * For the app's own scheme the "host" is really the first path segment, so it
+ * is put back in front of the path. For web links the host is a domain and is
+ * ignored. Whatever results must be a valid UUID; malformed IDs are dropped.
+ */
+export function conversationIdFromLink(link: ParsedLink): string | null {
+  const isWebLink = link.scheme === 'http' || link.scheme === 'https';
+  const fullPath = [isWebLink ? null : link.hostname, link.path]
+    .filter(Boolean)
+    .join('/');
+  return conversationIdFromPath(fullPath);
+}
+
 /**
  * A link (custom scheme or universal link) to a chat. Returns the conversation
  * ID only when it is a valid UUID, otherwise null (malformed IDs are ignored,
