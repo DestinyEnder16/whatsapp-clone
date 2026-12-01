@@ -8,6 +8,7 @@
 // authorizes.
 import {
   canMountPrivateScreens,
+  conversationIdFromLink,
   conversationIdFromPath,
   decideRouteGuard,
   type GuardInput,
@@ -181,5 +182,29 @@ describe('conversationIdFromPath', () => {
     [`chat/${CHAT_ID}-extra`],
   ])('ignores %p', (path) => {
     expect(conversationIdFromPath(path)).toBeNull();
+  });
+});
+
+// The shapes below are exactly what Expo's Linking.parse returns for each link
+// (checked against the real parser in rootLayout.test.tsx).
+describe('conversationIdFromLink', () => {
+  test.each([
+    ['whatsappclone://chat/<id>', { scheme: 'whatsappclone', hostname: 'chat', path: CHAT_ID }],
+    ['whatsappclone:///chat/<id>', { scheme: 'whatsappclone', hostname: null, path: `chat/${CHAT_ID}` }],
+    ['https://host/chat/<id>', { scheme: 'https', hostname: 'host.example', path: `chat/${CHAT_ID}` }],
+    ['https://host/app/chat/<id>', { scheme: 'https', hostname: 'host.example', path: `app/chat/${CHAT_ID}` }],
+  ])('reads the id from %s', (_label, link) => {
+    expect(conversationIdFromLink(link)).toBe(CHAT_ID);
+  });
+
+  test.each([
+    ['no id', { scheme: 'whatsappclone', hostname: 'chat', path: null }],
+    ['an empty id', { scheme: 'whatsappclone', hostname: 'chat', path: '' }],
+    ['a malformed id', { scheme: 'whatsappclone', hostname: 'chat', path: 'not-a-uuid' }],
+    ['a different screen', { scheme: 'whatsappclone', hostname: 'settings', path: CHAT_ID }],
+    ['a web host that merely looks like a chat link', { scheme: 'https', hostname: 'chat', path: CHAT_ID }],
+    ['nothing at all', {}],
+  ])('ignores %s', (_label, link) => {
+    expect(conversationIdFromLink(link)).toBeNull();
   });
 });

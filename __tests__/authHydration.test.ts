@@ -13,9 +13,20 @@ const broken = {
   removeItem: () => {},
 };
 
+// After a failed read the store schedules retries a few seconds later. Fake
+// timers keep those from firing after the test (or the file) has finished.
+beforeEach(() => {
+  jest.useFakeTimers({
+    doNotFake: ['queueMicrotask', 'nextTick', 'setImmediate'],
+  });
+});
+
 afterEach(() => {
+  jest.useRealTimers();
   jest.dontMock('@/core/storage/mmkv');
 });
+
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function loadStoreWith(storage: object) {
   jest.doMock('@/core/storage/mmkv', () => ({
@@ -38,7 +49,7 @@ test('continues signed out and marks auth as restored when saved sign-in is unre
   const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
 
   const store = loadStoreWith(broken);
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
 
   // The read really failed (so this exercises the error path)...
   expect(warn).toHaveBeenCalledWith(
@@ -67,7 +78,7 @@ test('restores normally when the saved sign-in is readable', async () => {
     setItem: () => {},
     removeItem: () => {},
   });
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await flush();
 
   expect(store.getState().hasHydrated).toBe(true);
   expect(store.getState().isAuthenticated).toBe(true);

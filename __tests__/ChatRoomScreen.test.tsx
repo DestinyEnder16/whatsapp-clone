@@ -437,3 +437,153 @@ describe('a failed message can be found and retried', () => {
     });
   });
 });
+
+// F5: the saved (outbox) message must be reachable even when BOTH the
+// conversation details and the message history cannot be loaded - for example
+// reopening the app offline after a restart, with an empty cache. Previously the
+// "could not load" screen hid the saved bubble and its Retry. Nothing new can be
+// written without a resolved conversation, and a forbidden or missing
+// conversation never offers the saved messages.
+describe('unsent messages stay reachable when the conversation cannot be loaded', () => {
+  const failedEntry = (accountId = 'me', clientMessageId = 'unsent-1', text = 'I never sent this') => ({
+    accountId,
+    conversationId: ID,
+    clientMessageId,
+    text,
+    createdAt: '2026-11-18T11:00:00.000Z',
+    status: 'failed' as const,
+  });
+  const save = (...entries: ReturnType<typeof failedEntry>[]) =>
+    useMessageOutboxStore.setState({
+      messages: Object.fromEntries(
+        entries.map((e) => [`${e.accountId}:${e.conversationId}:${e.clientMessageId}`, e]),
+      ),
+    });
+  const offline = { data: undefined, error: { message: 'Network request failed' }, response: { status: 503 } };
+  const bothOffline = () =>
+    mockApi({ conversation: () => offline, messages: () => offline });
+
+  test('with both requests failing, the saved failed message and its Retry are shown', async () => {
+    save(failedEntry());
+    bothOffline();
+    await renderRoom();
+
+    expect(await screen.findByText('Could Not Load Conversation')).toBeOnTheScreen();
+    // The saved message is announced as failed, and the screen says so.
+    expect(await screen.findByLabelText(/I never sent this.*Failed to send/)).toBeOnTheScreen();
+    expect(screen.getByText('1 unsent message')).toBeOnTheScreen();
+  });
+
+  test('activating Retry sends it again with the same message id, even before the conversation loads', async () => {
+    save(failedEntry());
+    bothOffline();
+    post.mockImplementation(async (_p: string, init: any) => ({
+      data: message(init.body.clientMessageId, { senderId: 'me', text: 'I never sent this' }),
+      error: undefined,
+    }));
+    await renderRoom();
+
+    const bubble = await screen.findByLabelText(/I never sent this.*Failed to send/);
+    fireEvent(bubble, 'accessibilityAction', { nativeEvent: { actionName: 'retry' } });
+
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+    expect(sendCalls()[0][1].body).toMatchObject({ clientMessageId: 'unsent-1', text: 'I never sent this' });
+    // The saved entry is finished once the server confirms it, so it leaves the list.
+    await waitFor(() => expect(screen.queryByText('1 unsent message')).toBeNull());
+    expect(useMessageOutboxStore.getState().messages).toEqual({});
+  });
+
+  test('a failed retry keeps the message, still failed and retryable', async () => {
+    save(failedEntry());
+    bothOffline();
+    post.mockResolvedValue({ data: undefined, error: { message: 'Offline' } });
+    await renderRoom();
+
+    const bubble = await screen.findByLabelText(/I never sent this.*Failed to send/);
+    fireEvent(bubble, 'accessibilityAction', { nativeEvent: { actionName: 'retry' } });
+    await waitFor(() => expect(sendCalls()).toHaveLength(1));
+
+    expect(await screen.findByLabelText(/I never sent this.*Failed to send/)).toBeOnTheScreen();
+    expect(Object.values(useMessageOutboxStore.getState().messages)).toMatchObject([
+      { clientMessageId: 'unsent-1', status: 'failed' },
+    ]);
+  });
+
+  test('there is still no composer: nothing new can be written until the conversation loads', async () => {
+    save(failedEntry());
+    bothOffline();
+    await renderRoom();
+
+    await screen.findByLabelText(/I never sent this.*Failed to send/);
+    expect(screen.queryByPlaceholderText('Type a message...')).toBeNull();
+    expect(screen.queryByLabelText('Send message')).toBeNull();
+    expect(sendCalls()).toHaveLength(0);
+  });
+
+  test('several unsent messages are all listed', async () => {
+    save(failedEntry('me', 'unsent-1', 'first one'), failedEntry('me', 'unsent-2', 'second one'));
+    bothOffline();
+    await renderRoom();
+
+    expect(await screen.findByText('2 unsent messages')).toBeOnTheScreen();
+    expect(screen.getByLabelText(/first one.*Failed to send/)).toBeOnTheScreen();
+    expect(screen.getByLabelText(/second one.*Failed to send/)).toBeOnTheScreen();
+  });
+
+  test("another account's saved messages are not shown", async () => {
+    save(failedEntry('someone-else', 'theirs', 'private to them'));
+    bothOffline();
+    await renderRoom();
+
+    expect(await screen.findByText('Could Not Load Conversation')).toBeOnTheScreen();
+    expect(screen.queryByText(/private to them/)).toBeNull();
+    expect(screen.queryByText(/unsent message/)).toBeNull();
+  });
+
+  test('another conversation’s saved messages are not shown', async () => {
+    const other = { ...failedEntry(), conversationId: '9a9a9a9a-7d44-4a1e-9b0a-1c2d3e4f5a6b' };
+    useMessageOutboxStore.setState({
+      messages: { [`me:${other.conversationId}:unsent-1`]: other },
+    });
+    bothOffline();
+    await renderRoom();
+
+    expect(await screen.findByText('Could Not Load Conversation')).toBeOnTheScreen();
+    expect(screen.queryByText(/I never sent this/)).toBeNull();
+  });
+
+  test('no panel appears when nothing is unsent', async () => {
+    bothOffline();
+    await renderRoom();
+
+    expect(await screen.findByText('Could Not Load Conversation')).toBeOnTheScreen();
+    expect(screen.queryByText(/unsent message/)).toBeNull();
+  });
+
+  test.each([
+    ['access denied (403)', 403, 'Access Denied'],
+    ['not found (404)', 404, 'Conversation Not Found'],
+  ])('%s never offers the saved messages', async (_label, status, title) => {
+    save(failedEntry());
+    mockApi({
+      conversation: httpError(status),
+      messages: httpError(status),
+    });
+    await renderRoom();
+
+    expect(await screen.findByText(title)).toBeOnTheScreen();
+    expect(screen.queryByText(/I never sent this/)).toBeNull();
+    expect(screen.queryByText(/unsent message/)).toBeNull();
+  });
+
+  test('when the conversation does load, the normal room shows the failed message and a composer', async () => {
+    save(failedEntry());
+    mockApi({ conversation: okConversation, messages: () => offline });
+    await renderRoom();
+
+    expect(await screen.findByText('Samuel')).toBeOnTheScreen();
+    expect(await screen.findByLabelText(/I never sent this.*Failed to send/)).toBeOnTheScreen();
+    expect(screen.getByPlaceholderText('Type a message...')).toBeOnTheScreen();
+    expect(screen.queryByText(/unsent message/)).toBeNull();
+  });
+});

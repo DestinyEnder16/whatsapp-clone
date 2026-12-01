@@ -15,6 +15,7 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   Text,
   TextInput,
   View,
@@ -27,6 +28,7 @@ import { AnimatedMessageBubble } from '../components/AnimatedMessageBubble';
 import { ChatAttachmentMenu } from '../components/ChatAttachmentMenu';
 import { DateSeparator } from '../components/DateSeparator';
 import { TypingIndicator } from '../components/TypingIndicator';
+import { UnsentMessagesPanel } from '../components/UnsentMessagesPanel';
 import { useChatRoomDelivery } from '../hooks/useChatRoomDelivery';
 import { useChatRoomSocket } from '../hooks/useChatRoomSocket';
 import { useChatDraftStore } from '../store/useChatDraftStore';
@@ -271,6 +273,18 @@ export function ChatRoomScreen() {
     return result;
   }, [sortedMessages, initialCount]);
 
+  // This account's messages that have not been sent yet, from the saved outbox.
+  // Kept apart from the list so they can still be shown (with Retry) when the
+  // conversation itself cannot be loaded.
+  const unsentMessages = useMemo(
+    () =>
+      sortedMessages.filter(
+        (message): message is LocalMessageDto =>
+          !!(message as LocalMessageDto).sendStatus
+      ),
+    [sortedMessages]
+  );
+
   useEffect(() => {
     if (listData.length === 0 || !isNearBottomRef.current) return;
     const timer = setTimeout(() => {
@@ -469,14 +483,21 @@ export function ChatRoomScreen() {
   }
 
   // 4. General fetch error recovery screen
+  // A temporary failure (offline, server error): not a permission or missing
+  // conversation problem, so the account's own unsent messages are still shown
+  // here with their Retry. There is deliberately no composer: nothing new can be
+  // written until the conversation has been resolved.
   if (conversationError && !conversationData) {
     return (
-      <View
-        className="flex-1 items-center justify-center px-6"
-        style={{
-          backgroundColor: isDark ? colors.background : '#F4F7F9',
-          paddingTop: insets.top,
-          paddingBottom: insets.bottom,
+      <ScrollView
+        style={{ backgroundColor: isDark ? colors.background : '#F4F7F9' }}
+        contentContainerStyle={{
+          flexGrow: 1,
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: 24,
+          paddingTop: insets.top + 16,
+          paddingBottom: insets.bottom + 16,
         }}
       >
         <StatusBar style={isDark ? 'light' : 'dark'} />
@@ -521,7 +542,11 @@ export function ChatRoomScreen() {
             </Text>
           </Pressable>
         </View>
-      </View>
+        <UnsentMessagesPanel
+          messages={unsentMessages}
+          onRetry={retryMessage}
+        />
+      </ScrollView>
     );
   }
 

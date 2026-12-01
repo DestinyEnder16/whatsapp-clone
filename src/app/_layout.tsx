@@ -4,7 +4,7 @@ import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
 import {
   canMountPrivateScreens,
-  conversationIdFromPath,
+  conversationIdFromLink,
   decideRouteGuard,
 } from '@/services/navigation/routeGuard';
 import {
@@ -51,7 +51,7 @@ function RootNavigator() {
       const parsed = Linking.parse(url);
       const conversationId =
         extractConversationId(parsed.queryParams as any) ||
-        conversationIdFromPath(parsed.path);
+        conversationIdFromLink(parsed);
 
       if (conversationId && isValidUuid(conversationId)) {
         const { isAuthenticated: authed, user: currentUser } =
