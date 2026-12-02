@@ -1,1 +1,29 @@
-{"project_info":{"project_number":"000000000000","project_id":"placeholder-build-check","storage_bucket":"placeholder-build-check.appspot.com"},"client":[{"client_info":{"mobilesdk_app_id":"1:000000000000:android:0000000000000000000000","android_client_info":{"package_name":"com.des_programmer.whatsappclone"}},"oauth_client":[],"api_key":[{"current_key":"placeholder"}],"services":{"appinvite_service":{"other_platform_oauth_client":[]}}}],"configuration_version":"1"}
+{
+  "project_info": {
+    "project_number": "726952088197",
+    "project_id": "chatme-497be",
+    "storage_bucket": "chatme-497be.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:726952088197:android:7ac7acba79ccf718fb8fec",
+        "android_client_info": {
+          "package_name": "com.des_programmer.whatsappclone"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDW1jAZTatGJs0bDKb_bRuDGjVTTzfcw0M"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
