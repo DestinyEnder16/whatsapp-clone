@@ -2,6 +2,7 @@
 import { queryClient } from '@/core/lib/queryClient';
 import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
+import { useScreenTracking } from '@/services/analytics';
 import {
   canMountPrivateScreens,
   conversationIdFromLink,
@@ -36,6 +37,8 @@ function RootNavigator() {
   const user = useAuthStore((state) => state.user);
   const segments = useSegments();
   const pathname = usePathname();
+
+  useScreenTracking();
 
   // 1. Configure foreground notification handler and response listener (cold & warm)
   useEffect(() => {
