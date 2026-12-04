@@ -1,5 +1,5 @@
 import { AppText } from '@/shared/components';
-import colors from '@/shared/theme/colors';
+import { colors } from '@/shared/theme/colors';
 import { ActivityIndicator, View } from 'react-native';
 
 export interface ContactsSyncingStateProps {

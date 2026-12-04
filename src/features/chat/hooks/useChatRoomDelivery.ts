@@ -14,6 +14,8 @@ import {
   type LocalMessageDto,
   type MessageDto,
 } from '../api/useSendMessage';
+import { outboxKey } from '../store/useMessageOutboxStore';
+import { isSendInFlight } from '../utils/outboxReconciliation';
 
 type DeliveryStatus = {
   isRead: boolean;
@@ -124,6 +126,16 @@ export function useChatRoomDelivery({
   const retryMessage = useCallback(
     (message: LocalMessageDto) => {
       if (!conversationId) return;
+      // A second tap before the bubble turns back to "sending" is not a retry.
+      if (
+        currentUserId &&
+        message.clientMessageId &&
+        isSendInFlight(
+          outboxKey(currentUserId, conversationId, message.clientMessageId)
+        )
+      ) {
+        return;
+      }
 
       sendMessageMutation.mutate(
         {
@@ -143,7 +155,7 @@ export function useChatRoomDelivery({
         }
       );
     },
-    [conversationId, sendMessageMutation]
+    [conversationId, currentUserId, sendMessageMutation]
   );
 
   const getDeliveryStatus = useCallback(

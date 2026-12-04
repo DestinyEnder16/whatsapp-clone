@@ -2,6 +2,7 @@ import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
 import { useResendOtp } from '@/features/auth/api/useResendOtp';
 import { useVerifyOtp } from '@/features/auth/api/useVerifyOtp';
+import { trackEvent } from '@/services/analytics';
 import { BackButton, Button } from '@/shared/components';
 import Heading from '@/shared/components/Heading';
 import Screen from '@/shared/components/Screen';
@@ -40,6 +41,10 @@ export function OtpScreen() {
       {
         onSuccess: (authData) => {
           setAuth(authData.accessToken, authData.refreshToken, authData.user);
+          trackEvent('login', {
+            method: 'phone_otp',
+            profile: authData.user.profileComplete ? 'complete' : 'incomplete',
+          });
 
           if (!authData.user.profileComplete) {
             router.replace('/profile');

@@ -98,7 +98,10 @@ export const useSocketStore = create<SocketState>((set, get) => ({
       socketAuthToken === accessToken &&
       (socketInstance.connected || get().isConnecting)
     ) {
-      set({ isConnected: true, isConnecting: false });
+      // Still connecting is not connected: reporting it as such made screens
+      // join and subscribe before the socket could send anything.
+      const isConnected = socketInstance.connected;
+      set({ isConnected, isConnecting: !isConnected });
       return;
     }
 
@@ -212,7 +215,8 @@ export const useSocketStore = create<SocketState>((set, get) => ({
           confirmOutboxMessage(
             currentUserId,
             conversationId,
-            msg.clientMessageId
+            msg.clientMessageId,
+            'socket'
           );
         }
         return;

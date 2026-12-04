@@ -1,4 +1,5 @@
 import { useAuthStore } from "@/core/store/useAuthStore";
+import { trackEvent } from "@/services/analytics";
 import { useNotificationStore } from "@/core/store/useNotificationStore";
 import { useMe } from "@/features/auth/api/useMe";
 import { useAppTheme } from "@/shared/hooks";
@@ -50,6 +51,8 @@ export function SettingsScreen() {
         text: "Log Out",
         style: "destructive",
         onPress: () => {
+          // Before the session ends, so it belongs to the account leaving.
+          trackEvent("logout", {});
           logout();
           toast.info("Logged Out", "You have been signed out.");
           router.replace("/onboarding");

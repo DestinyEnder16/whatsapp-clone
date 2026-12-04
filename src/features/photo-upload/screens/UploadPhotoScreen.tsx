@@ -5,6 +5,7 @@ import {
 } from '@/core/session/sessionOwner';
 import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
+import { trackEvent } from '@/services/analytics';
 import { uploadProfileAvatar } from '@/services/media/profileAvatar';
 import {
   createClientUploadId,
@@ -97,6 +98,15 @@ export function UploadPhotoScreen() {
   // Retry continues the SAME upload from the stage that failed.
   function handleRetry() {
     if (selectedImage) void runUpload(selectedImage);
+  }
+
+  // "Skip for now" and "Next" both end onboarding.
+  function finishOnboarding() {
+    trackEvent('onboarding_completed', {
+      photo: useAuthStore.getState().user?.avatarUrl ? 'uploaded' : 'skipped',
+    });
+    const pending = useNavigationStore.getState().consumePendingDestination();
+    router.replace((pending?.pathname ?? '/(tabs)') as any);
   }
 
   function handleBack() {
@@ -197,15 +207,7 @@ export function UploadPhotoScreen() {
               onPress={() => setModalVisible(true)}
             />
             <Pressable
-              onPress={() => {
-                const pending =
-                  useNavigationStore.getState().consumePendingDestination();
-                if (pending?.pathname) {
-                  router.replace(pending.pathname as any);
-                } else {
-                  router.replace('/(tabs)');
-                }
-              }}
+              onPress={finishOnboarding}
               className="items-center py-2"
               accessibilityRole="button"
               accessibilityLabel="Skip for now"
@@ -229,15 +231,7 @@ export function UploadPhotoScreen() {
         {uploadStatus === 'done' && (
           <Button
             title="Next"
-            onPress={() => {
-              const pending =
-                useNavigationStore.getState().consumePendingDestination();
-              if (pending?.pathname) {
-                router.replace(pending.pathname as any);
-              } else {
-                router.replace('/(tabs)');
-              }
-            }}
+            onPress={finishOnboarding}
             accessibilityLabel="Next"
             accessibilityHint="Continues to your conversations"
           />

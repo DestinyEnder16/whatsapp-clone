@@ -9,6 +9,8 @@
 // pushed to the chat twice (Expo Router already opens the link).
 // Router, fonts, splash, links and notifications are mocked; the real layout,
 // route guard, auth store and navigation store are used.
+import { readdirSync } from 'fs';
+import { join } from 'path';
 import { act, render, screen } from '@testing-library/react-native';
 import * as Linking from 'expo-linking';
 import * as SplashScreen from 'expo-splash-screen';
@@ -17,7 +19,15 @@ import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
 import { clearPersisted } from '../test-utils/mmkvMock';
 import { signIn, signOut } from '../test-utils/authSession';
+import { clearSent, flushAnalytics, sentScreens } from '../test-utils/analyticsFake';
+import { setAppState } from '../test-utils/appState';
 
+jest.mock('@react-native-firebase/analytics', () =>
+  require('../test-utils/analyticsFake').firebaseAnalyticsModule,
+);
+jest.mock('@/services/analytics/sdk', () =>
+  jest.requireActual('../src/services/analytics/sdk.android'),
+);
 jest.mock('@/core/storage/mmkv', () => require('../test-utils/mmkvMock'));
 jest.mock('@/services/notifications', () => ({
   ...require('../test-utils/authSession').notificationsMock(),
@@ -83,10 +93,19 @@ jest.mock('expo-router', () => {
 import RootLayout from '../src/app/_layout';
 
 const CHAT_ID = '3f2b8c1e-7d44-4a1e-9b0a-1c2d3e4f5a6b';
-const PROTECTED = ['tabs', 'chat', 'settings', 'pin-setup'].map((n) =>
-  n === 'tabs' ? '(tabs)' : n,
-);
 const PUBLIC = ['index', 'onboarding', '(auth)'];
+// The names Expo Router really gives the root stack's children: a folder with a
+// _layout is one route, otherwise every file in it is its own route. Read from
+// disk, because a made-up name is ignored by the router and protects nothing.
+const APP_DIR = join(__dirname, '../src/app');
+const ROUTES = readdirSync(APP_DIR, { withFileTypes: true }).flatMap((entry) => {
+  if (entry.isFile()) return entry.name === '_layout.tsx' ? [] : [entry.name.replace('.tsx', '')];
+  const files = readdirSync(join(APP_DIR, entry.name));
+  return files.includes('_layout.tsx')
+    ? [entry.name]
+    : files.map((file) => `${entry.name}/${file.replace('.tsx', '')}`);
+});
+const PROTECTED = ROUTES.filter((name) => !PUBLIC.includes(name));
 
 const segments = useSegments as jest.Mock;
 const hideSplash = SplashScreen.hideAsync as jest.Mock;
@@ -147,6 +166,19 @@ describe('nothing private mounts before auth is restored', () => {
 });
 
 describe('which screens exist', () => {
+  test('every route file is listed under its real name', async () => {
+    restoreAuth(true, true);
+    await render(<RootLayout />);
+
+    const listed = screen
+      .getAllByTestId(/^screen-/)
+      .map((element) => element.props.testID.replace('screen-', ''));
+    expect(listed.sort()).toEqual([...ROUTES].sort());
+    expect(PROTECTED).toEqual(
+      expect.arrayContaining(['(tabs)', 'chat/[id]', 'settings/privacy', 'pin-setup']),
+    );
+  });
+
   test('a signed-out user gets the public screens only', async () => {
     restoreAuth(true, false);
     await render(<RootLayout />);
@@ -183,23 +215,23 @@ describe('which screens exist', () => {
   test('finishing the profile adds the private screens', async () => {
     restoreAuth(false, true);
     await render(<RootLayout />);
-    expect(screen.queryByTestId('screen-chat')).toBeNull();
+    expect(screen.queryByTestId('screen-chat/[id]')).toBeNull();
 
     act(() => {
       useAuthStore.setState({ user: { id: 'A', profileComplete: true } as any });
     });
 
-    expect(screen.getByTestId('screen-chat')).toBeOnTheScreen();
+    expect(screen.getByTestId('screen-chat/[id]')).toBeOnTheScreen();
   });
 
   test('signing out removes the private screens', async () => {
     restoreAuth(true, true);
     await render(<RootLayout />);
-    expect(screen.getByTestId('screen-chat')).toBeOnTheScreen();
+    expect(screen.getByTestId('screen-chat/[id]')).toBeOnTheScreen();
 
     restoreAuth(true, false);
 
-    expect(screen.queryByTestId('screen-chat')).toBeNull();
+    expect(screen.queryByTestId('screen-chat/[id]')).toBeNull();
   });
 });
 
@@ -346,5 +378,58 @@ describe('opening a chat link', () => {
     await openLink(url);
 
     expect(useNavigationStore.getState().pendingDestination).toBeNull();
+  });
+});
+
+// A1: the root decides whether the focused route is really going to be shown.
+describe('screen views are only logged for a screen the user can see', () => {
+  beforeEach(async () => {
+    await flushAnalytics();
+    clearSent();
+    setAppState('active');
+  });
+
+  const renderAt = async (route: string[]) => {
+    segments.mockReturnValue(route);
+    await render(<RootLayout />);
+    await flushAnalytics();
+  };
+
+  test('a signed-out chat link is not a chat visit; onboarding is logged once it is shown', async () => {
+    restoreAuth(true, false);
+    segments.mockReturnValue(['chat', '[id]']);
+    const { rerender } = await render(<RootLayout />);
+    await flushAnalytics();
+    expect(router.replace).toHaveBeenCalledWith('/onboarding');
+    expect(sentScreens()).toEqual([]);
+
+    segments.mockReturnValue(['onboarding']);
+    act(() => useAuthStore.setState({ refreshStatus: 'idle' }));
+    await rerender(<RootLayout key="redirected" />);
+    await flushAnalytics();
+    expect(sentScreens()).toEqual(['onboarding']);
+  });
+
+  test('a private screen is not logged while the profile is unfinished', async () => {
+    restoreAuth(false, true);
+    await renderAt(['settings', 'privacy']);
+    expect(sentScreens()).toEqual([]);
+  });
+
+  test('onboarding is not logged for a signed-in user who is being moved on', async () => {
+    restoreAuth(true, true);
+    await renderAt(['onboarding']);
+    expect(sentScreens()).toEqual([]);
+  });
+
+  test('nothing is logged before saved auth is restored', async () => {
+    await renderAt(['chat', '[id]']);
+    expect(sentScreens()).toEqual([]);
+  });
+
+  test('a signed-in user on a private screen is logged once', async () => {
+    restoreAuth(true, true);
+    await renderAt(['chat', '[id]']);
+    expect(sentScreens()).toEqual(['chat/[id]']);
   });
 });

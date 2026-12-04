@@ -1,3 +1,4 @@
+import { trackEvent } from '@/services/analytics';
 import Button from '@/shared/components/Button';
 import { useAppTheme } from '@/shared/hooks';
 import { useRouter } from 'expo-router';
@@ -98,7 +99,10 @@ export function OnboardingScreen() {
                     {ONBOARDING_SLIDES[currentIndex].description}
                 </Text>
 
-                <Button title="Get Started" onPress={() => { router.push('/(auth)/phone'); }} />
+                <Button title="Get Started" onPress={() => {
+                    trackEvent('onboarding_started', {});
+                    router.push('/(auth)/phone');
+                }} />
             </View>
         </SafeAreaView>
     );

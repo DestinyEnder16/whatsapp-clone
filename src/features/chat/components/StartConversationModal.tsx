@@ -34,7 +34,7 @@ export function StartConversationModal({
   onClose,
   onConversationCreated,
 }: StartConversationModalProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const [searchQuery, setSearchQuery] = useState('');
 
   const { matches } = useSyncContacts();
