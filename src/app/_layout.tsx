@@ -2,7 +2,7 @@
 import { queryClient } from '@/core/lib/queryClient';
 import { useAuthStore } from '@/core/store/useAuthStore';
 import { useNavigationStore } from '@/core/store/useNavigationStore';
-import { useScreenTracking } from '@/services/analytics';
+import { startAnalytics, useScreenTracking } from '@/services/analytics';
 import {
   canMountPrivateScreens,
   conversationIdFromLink,
@@ -30,6 +30,9 @@ import '../../global.css';
 // Keep the splash screen visible while fonts and initial state are loading
 SplashScreen.preventAutoHideAsync().catch(() => {});
 
+// Follow the signed-in account from the moment saved auth is restored
+startAnalytics();
+
 function RootNavigator() {
   const { colors, isDark } = useAppTheme();
   const hasHydrated = useAuthStore((state) => state.hasHydrated);
@@ -38,7 +41,16 @@ function RootNavigator() {
   const segments = useSegments();
   const pathname = usePathname();
 
-  useScreenTracking();
+  // A route the guard below is about to leave (a signed-out chat link, the
+  // onboarding screen after login) is never shown, so it is not a screen view.
+  const canShowRoute =
+    decideRouteGuard({
+      hasHydrated,
+      isAuthenticated,
+      profileComplete: !!user?.profileComplete,
+      segments,
+    }).action === 'none';
+  useScreenTracking(canShowRoute);
 
   // 1. Configure foreground notification handler and response listener (cold & warm)
   useEffect(() => {
@@ -121,12 +133,26 @@ function RootNavigator() {
         <Stack.Screen name="(auth)" />
 
         {/* Private screens exist only for a signed-in user with a finished
-            profile, so they can never mount first and be redirected later. */}
+            profile, so they can never mount first and be redirected later.
+            Folders without a _layout are not routes: each file is listed, or
+            it would not be protected at all. */}
         <Stack.Protected guard={canMountPrivate}>
           <Stack.Screen name="(tabs)" />
-          <Stack.Screen name="chat" />
-          <Stack.Screen name="settings" />
           <Stack.Screen name="pin-setup" />
+          <Stack.Screen name="chat/[id]" />
+          <Stack.Screen name="settings/appearance" />
+          <Stack.Screen name="settings/auto-download" />
+          <Stack.Screen name="settings/blocked-contacts" />
+          <Stack.Screen name="settings/data-storage" />
+          <Stack.Screen name="settings/edit-profile" />
+          <Stack.Screen name="settings/faq" />
+          <Stack.Screen name="settings/last-call" />
+          <Stack.Screen name="settings/manage-storage" />
+          <Stack.Screen name="settings/notification" />
+          <Stack.Screen name="settings/privacy" />
+          <Stack.Screen name="settings/privacy-option" />
+          <Stack.Screen name="settings/qr-code" />
+          <Stack.Screen name="settings/star-message" />
         </Stack.Protected>
       </Stack>
 

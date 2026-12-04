@@ -1,6 +1,5 @@
 // src/features/chat/components/ConversationInfoModal.tsx
 import { useAppTheme } from "@/shared/hooks";
-import { toast } from "@/shared/utils/toast";
 import Ionicons from "@react-native-vector-icons/ionicons";
 import { Image } from "expo-image";
 import React from "react";
@@ -18,7 +17,7 @@ export function ConversationInfoModal({
   visible,
   onClose,
 }: ConversationInfoModalProps) {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
 
   if (!conversation) return null;
 

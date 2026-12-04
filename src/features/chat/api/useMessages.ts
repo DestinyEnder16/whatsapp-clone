@@ -177,7 +177,12 @@ export function useMessages(conversationId?: string) {
     for (const page of history.pages) {
       for (const item of page.items) {
         if (!item.id.startsWith('optimistic-') && item.clientMessageId) {
-          confirmOutboxMessage(accountId, conversationId, item.clientMessageId);
+          confirmOutboxMessage(
+            accountId,
+            conversationId,
+            item.clientMessageId,
+            'history'
+          );
         }
       }
     }

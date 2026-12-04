@@ -5,9 +5,7 @@ import { useThemeStore } from "@/core/store/useThemeStore";
 import {
   ACCENT_PALETTES,
   BASE_THEMES,
-  type AccentColorKey,
   type AppThemeColors,
-  type ThemeMode,
 } from "@/shared/theme/themes";
 
 export function useAppTheme() {

@@ -1,6 +1,6 @@
 import { AppText } from '@/shared/components';
 import Button from '@/shared/components/Button';
-import colors from '@/shared/theme/colors';
+import { colors } from '@/shared/theme/colors';
 import Ionicons from '@react-native-vector-icons/ionicons';
 import { View } from 'react-native';
 

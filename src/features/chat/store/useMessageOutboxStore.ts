@@ -24,6 +24,8 @@ export interface OutboxMessage {
   upload?: OutboxUpload;
   createdAt: string;
   status: OutboxMessageStatus;
+  /** How many times sending was attempted. Absent means once. */
+  attempts?: number;
 }
 
 interface MessageOutboxState {
@@ -51,7 +53,7 @@ interface MessageOutboxState {
   ) => void;
 }
 
-const outboxKey = (
+export const outboxKey = (
   accountId: string,
   conversationId: string,
   clientMessageId: string

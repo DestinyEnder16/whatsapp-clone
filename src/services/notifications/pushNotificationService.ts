@@ -1,8 +1,10 @@
 // src/services/notifications/pushNotificationService.ts
 import { useNotificationStore } from '@/core/store/useNotificationStore';
+import { api } from '@/services/api/client';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
+import { getInstallationId } from './installationId';
 
 /**
  * Configure foreground notification behavior based on current user preferences.
@@ -11,7 +13,7 @@ import { Platform } from 'react-native';
 export function configureNotificationHandler() {
   Notifications.setNotificationHandler({
     handleNotification: async () => {
-      const { notificationsEnabled, inAppSound, showPreview } =
+      const { notificationsEnabled, inAppSound } =
         useNotificationStore.getState();
 
       if (!notificationsEnabled) {
@@ -109,9 +111,6 @@ export async function registerForPushNotificationsAsync(
     return null;
   }
 }
-
-import { api } from '@/services/api/client';
-import { getInstallationId } from './installationId';
 
 /**
  * Sync the Expo push token with the backend API via PUT /v1/me/push-devices/{installationId}.

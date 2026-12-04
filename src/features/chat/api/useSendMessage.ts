@@ -7,6 +7,8 @@ import {
   SessionChangedError,
   type SessionOwner,
 } from '@/core/session/sessionOwner';
+import { failureReason, trackEvent } from '@/services/analytics';
+import { toApiError } from '@/services/api/apiError';
 import { api } from '@/services/api/client';
 import type { components } from '@/services/api/schema';
 import {
@@ -15,7 +17,17 @@ import {
   type SelectedMedia,
 } from '@/services/media/uploadMedia';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useMessageOutboxStore } from '../store/useMessageOutboxStore';
+import {
+  outboxKey,
+  useMessageOutboxStore,
+  type OutboxMessage,
+} from '../store/useMessageOutboxStore';
+import {
+  beginSend,
+  confirmOutboxMessage,
+  endSend,
+  outboxMessageType,
+} from '../utils/outboxReconciliation';
 
 export type MessageDto = components['schemas']['MessageResponseDto'];
 export type LocalMessageDto = MessageDto & {
@@ -26,7 +38,7 @@ export type LocalMessageDto = MessageDto & {
   clientUploadId?: string;
 };
 type MessageCache = {
-  pages: Array<{ items: MessageDto[]; pageInfo: any }>;
+  pages: { items: MessageDto[]; pageInfo: any }[];
   pageParams: unknown[];
 };
 
@@ -52,6 +64,7 @@ interface SendMessageVariables {
 interface SendOperation {
   owner: SessionOwner;
   clientMessageId: string;
+  outboxKey: string;
 }
 
 // onMutate and mutationFn receive the same `variables` object, so the owner and
@@ -102,7 +115,7 @@ export function useSendMessage() {
           );
       }
 
-      const { data, error } = await api.POST(
+      const { data, error, response } = await api.POST(
         '/v1/conversations/{conversationId}/messages',
         {
           params: {
@@ -118,7 +131,7 @@ export function useSendMessage() {
       );
 
       if (error) {
-        throw new Error((error as any)?.message || 'Failed to send message');
+        throw toApiError(error, response, 'Failed to send message');
       }
 
       return data as MessageDto;
@@ -143,7 +156,15 @@ export function useSendMessage() {
       const accountId = owner.accountId;
       const stableClientMessageId =
         clientMessageId || generateClientMessageId();
-      operations.set(variables, { owner, clientMessageId: stableClientMessageId });
+      const key = outboxKey(accountId, conversationId, stableClientMessageId);
+      operations.set(variables, {
+        owner,
+        clientMessageId: stableClientMessageId,
+        outboxKey: key,
+      });
+      beginSend(key);
+      // An entry already saved for this message makes this a retry.
+      const previousEntry = useMessageOutboxStore.getState().messages[key];
 
       const messagesKey = accountQueryKeys.messages(accountId, conversationId);
       await queryClient.cancelQueries({ queryKey: messagesKey });
@@ -155,19 +176,36 @@ export function useSendMessage() {
         queryClient.getQueryData<MessageCache>(messagesKey);
 
       const createdAt = new Date().toISOString();
-      useMessageOutboxStore.getState().save({
-        accountId,
-        conversationId,
-        clientMessageId: stableClientMessageId,
-        text,
-        attachmentMediaIds,
-        upload:
-          media && clientUploadId
-            ? { clientUploadId, media }
+      // If the server confirmed the message while this retry was being prepared
+      // its entry is gone. Saving it again would bring back a Retry for (and
+      // count twice) a message that was delivered.
+      const confirmedMeanwhile =
+        !!previousEntry && !useMessageOutboxStore.getState().messages[key];
+      if (!confirmedMeanwhile) {
+        const entry: OutboxMessage = {
+          accountId,
+          conversationId,
+          clientMessageId: stableClientMessageId,
+          text,
+          attachmentMediaIds,
+          upload:
+            media && clientUploadId ? { clientUploadId, media } : undefined,
+          createdAt,
+          status: 'pending',
+          attempts: previousEntry
+            ? (previousEntry.attempts ?? 1) + 1
             : undefined,
-        createdAt,
-        status: 'pending',
-      });
+        };
+        useMessageOutboxStore.getState().save(entry);
+        trackEvent(
+          'message_send_attempted',
+          {
+            message_type: outboxMessageType(entry),
+            attempt: previousEntry ? 'retry' : 'first',
+          },
+          owner
+        );
+      }
 
       const optimisticMessage: LocalMessageDto = {
         id: `optimistic-${stableClientMessageId}`,
@@ -257,13 +295,25 @@ export function useSendMessage() {
         )
       );
       if (alreadyConfirmed) {
-        outbox.remove(
+        // Normally the path that confirmed it already did this.
+        confirmOutboxMessage(
           outboxAccountId,
           variables.conversationId,
-          stableClientMessageId
+          stableClientMessageId,
+          'history',
+          owner
         );
         return;
       }
+
+      const entry =
+        outbox.messages[
+          outboxKey(
+            outboxAccountId,
+            variables.conversationId,
+            stableClientMessageId
+          )
+        ];
 
       // Otherwise keep the operation, durably, for a retry in its own account.
       outbox.markFailed(
@@ -278,6 +328,22 @@ export function useSendMessage() {
         assertSessionOwnerCurrent(owner);
       } catch {
         return;
+      }
+      if (entry) {
+        trackEvent(
+          'message_send_failed',
+          {
+            message_type: outboxMessageType(entry),
+            attempt: (entry.attempts ?? 1) > 1 ? 'retry' : 'first',
+            // The media ids are saved as soon as the upload has finished.
+            failed_stage:
+              entry.upload && !entry.attachmentMediaIds?.length
+                ? 'upload'
+                : 'send',
+            reason: failureReason(error),
+          },
+          owner
+        );
       }
       queryClient.setQueryData(messagesKey, (old: MessageCache | undefined) => {
         if (!old?.pages) return old;
@@ -303,9 +369,13 @@ export function useSendMessage() {
       // Genuine confirmation: the durable entries (owned by the sending
       // account, under its own keys) are no longer needed - even if that
       // session has ended, so the account never sees a Retry for it later.
-      useMessageOutboxStore
-        .getState()
-        .remove(outboxAccountId, variables.conversationId, stableClientMessageId);
+      confirmOutboxMessage(
+        outboxAccountId,
+        variables.conversationId,
+        stableClientMessageId,
+        'http',
+        owner
+      );
       if (variables.clientUploadId) {
         discardUploadOperation(outboxAccountId, variables.clientUploadId);
       }
@@ -351,6 +421,11 @@ export function useSendMessage() {
       queryClient.invalidateQueries({
         queryKey: accountQueryKeys.conversations(outboxAccountId),
       });
+    },
+
+    onSettled: (_data, _error, variables) => {
+      const operation = operations.get(variables);
+      if (operation) endSend(operation.outboxKey);
     },
   });
 }

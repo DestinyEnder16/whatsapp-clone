@@ -74,15 +74,6 @@ export function PhotoPickerModal({
   onSelectPhoto,
 }: PhotoPickerModalProps) {
   const [recentPhotos, setRecentPhotos] = useState<RecentPhotoItem[]>([]);
-  const [isLoadingPhotos, setIsLoadingPhotos] = useState(false);
-
-  // Show the loading state as soon as the modal opens; the effect below
-  // clears it when the photos have loaded.
-  const [prevVisible, setPrevVisible] = useState(visible);
-  if (visible !== prevVisible) {
-    setPrevVisible(visible);
-    if (visible) setIsLoadingPhotos(true);
-  }
 
   useEffect(() => {
     if (!visible) return;
@@ -93,9 +84,6 @@ export function PhotoPickerModal({
       })
       .catch((e) => {
         console.warn('Could not load recent photos:', e);
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingPhotos(false);
       });
     return () => {
       cancelled = true;

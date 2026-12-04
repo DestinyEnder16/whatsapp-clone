@@ -10,7 +10,6 @@ import {
   Alert,
   Pressable,
   SectionList,
-  StyleSheet,
   Text,
   View,
 } from "react-native";

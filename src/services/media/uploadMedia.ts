@@ -1,16 +1,25 @@
 import {
   assertSessionOwnerCurrent,
+  isSessionEndedError,
   linkAbortSignals,
   SessionChangedError,
   throwIfAborted,
   type SessionOwner,
 } from '@/core/session/sessionOwner';
+import {
+  failureReason,
+  InvalidFileError,
+  trackEvent,
+  type AnalyticsEvents,
+} from '@/services/analytics';
+import { toApiError } from '@/services/api/apiError';
 import { api } from '@/services/api/client';
 import type { components } from '@/services/api/schema';
 import { Directory, File, Paths } from 'expo-file-system';
 import {
   useUploadOperationStore,
   type UploadOperation,
+  type UploadStage,
 } from './uploadOperationStore';
 
 export type SelectedMedia = {
@@ -65,8 +74,19 @@ export function createClientUploadId(): string {
   );
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return (error as { message?: string } | null)?.message || fallback;
+/** Log a failed step, unless it was only stopped (screen closed, signed out). */
+function trackUploadFailure(
+  error: unknown,
+  purpose: MediaPurpose,
+  failedStage: AnalyticsEvents['media_upload_failed']['failed_stage'],
+  owner: SessionOwner
+) {
+  if (isSessionEndedError(error)) return;
+  trackEvent(
+    'media_upload_failed',
+    { purpose, failed_stage: failedStage, reason: failureReason(error) },
+    owner
+  );
 }
 
 function getFileMetadata(media: SelectedMedia) {
@@ -76,15 +96,17 @@ function getFileMetadata(media: SelectedMedia) {
   const fileName = media.fileName || file.name || 'photo.jpg';
 
   if (!Number.isFinite(sizeBytes) || sizeBytes <= 0) {
-    throw new Error(
+    throw new InvalidFileError(
       'The selected file size is unavailable. Please choose it again.'
     );
   }
   if (!IMAGE_TYPES.has(mimeType as MediaContentType)) {
-    throw new Error('Only JPEG, PNG, and WebP images are supported.');
+    throw new InvalidFileError(
+      'Only JPEG, PNG, and WebP images are supported.'
+    );
   }
   if (sizeBytes > MAX_IMAGE_BYTES) {
-    throw new Error('Images must be 5 MB or smaller.');
+    throw new InvalidFileError('Images must be 5 MB or smaller.');
   }
 
   return {
@@ -173,41 +195,67 @@ export async function uploadMedia(
   check();
 
   const store = useUploadOperationStore.getState();
-  let operation = options.clientUploadId
-    ? store.get(accountId, options.clientUploadId)
-    : undefined;
+  // The step being attempted, for reporting where a failure happened.
+  let step: AnalyticsEvents['media_upload_failed']['failed_stage'] = 'selected';
+  try {
+    const previous = options.clientUploadId
+      ? store.get(accountId, options.clientUploadId)
+      : undefined;
+    let operation: UploadOperation;
+    if (previous) {
+      operation = previous;
+    } else {
+      getFileMetadata(media); // validate type/size before storing anything
+      const newUploadId = options.clientUploadId || createClientUploadId();
+      operation = {
+        accountId,
+        clientUploadId: newUploadId,
+        purpose,
+        media: persistSelection(media, newUploadId),
+        stage: 'selected',
+        createdAt: new Date().toISOString(),
+      };
+      store.save(operation);
+    }
 
-  if (!operation) {
-    getFileMetadata(media); // validate type/size before storing anything
-    const clientUploadId = options.clientUploadId || createClientUploadId();
-    operation = {
-      accountId: accountId,
-      clientUploadId,
-      purpose,
-      media: persistSelection(media, clientUploadId),
-      stage: 'selected',
-      createdAt: new Date().toISOString(),
+    const { clientUploadId } = operation;
+    const record = (
+      patch: Partial<UploadOperation> & {
+        stage: Exclude<UploadStage, 'selected'>;
+      }
+    ) => {
+      // A retry repeats the authorization; only progress is a new stage.
+      const isProgress = operation.stage !== patch.stage;
+      store.update(accountId, clientUploadId, patch);
+      operation = { ...operation, ...patch };
+      if (isProgress) {
+        trackEvent(
+          'media_upload_stage',
+          { purpose, stage: patch.stage },
+          owner
+        );
+      }
     };
-    store.save(operation);
-  }
 
-  const { clientUploadId } = operation;
-  const record = (patch: Partial<UploadOperation>) => {
-    store.update(accountId, clientUploadId, patch);
-    operation = { ...operation!, ...patch };
-  };
+    if (operation.stage === 'completed' && operation.completedMedia) {
+      return { ...operation.completedMedia, clientUploadId };
+    }
+    trackEvent(
+      'media_upload_started',
+      { purpose, upload: previous ? 'resumed' : 'new' },
+      owner
+    );
 
-  if (operation.stage === 'completed' && operation.completedMedia) {
-    return { ...operation.completedMedia, clientUploadId };
-  }
-
-  // Stage 1 + 2: authorize and transfer, unless the bytes already arrived.
-  let mediaId = operation.mediaId;
-  if (operation.stage === 'selected' || operation.stage === 'authorized') {
-    const metadata = getFileMetadata(operation.media);
-    const { data: authorization, error: authorizationError } = await api.POST(
-      '/v1/media/uploads',
-      {
+    // Stage 1 + 2: authorize and transfer, unless the bytes already arrived.
+    let mediaId = operation.mediaId;
+    if (operation.stage === 'selected' || operation.stage === 'authorized') {
+      const metadata = getFileMetadata(operation.media);
+      step = 'authorized';
+      const {
+        data: authorization,
+        error: authorizationError,
+        response: authorizationResponse,
+      } = await api.POST('/v1/media/uploads', {
         body: {
           clientUploadId,
           purpose,
@@ -216,62 +264,82 @@ export async function uploadMedia(
           originalFilename: metadata.fileName,
         },
         signal,
+      });
+      check();
+
+      if (authorizationError || !authorization?.media) {
+        throw toApiError(
+          authorizationError,
+          authorizationResponse,
+          'The server rejected the upload request.'
+        );
       }
-    );
+      mediaId = authorization.media.id;
+      record({ stage: 'authorized', mediaId });
+
+      step = 'transferred';
+      if (authorization.upload) {
+        const source = await fetch(operation.media.uri, { signal });
+        check();
+        if (!source.ok) {
+          throw new InvalidFileError('The selected file could not be read.');
+        }
+        const blob = await source.blob();
+        check();
+        const formData = new FormData();
+        Object.entries(authorization.upload.fields).forEach(([key, value]) => {
+          formData.append(key, value);
+        });
+        formData.append('file', blob as any, metadata.fileName);
+
+        const transfer = await fetch(authorization.upload.url, {
+          method: 'POST',
+          body: formData,
+          signal,
+        });
+        check();
+        if (!transfer.ok) {
+          throw toApiError(
+            undefined,
+            transfer,
+            `Media transfer failed (${transfer.status}).`
+          );
+        }
+      }
+      record({ stage: 'transferred' });
+    }
+
+    // Stage 3: completion. A failure here keeps stage 'transferred', so a retry
+    // goes straight back to this call.
+    step = 'completed';
+    const {
+      data: completedMedia,
+      error: completionError,
+      response: completionResponse,
+    } = await api.POST('/v1/media/uploads/{mediaId}/complete', {
+      params: { path: { mediaId: mediaId! } },
+      signal,
+    });
     check();
 
-    if (authorizationError || !authorization?.media) {
-      throw new Error(
-        errorMessage(
-          authorizationError,
-          'The server rejected the upload request.'
-        )
+    if (
+      completionError ||
+      !completedMedia ||
+      completedMedia.status !== 'ready'
+    ) {
+      throw toApiError(
+        completionError,
+        completionResponse,
+        'The server could not complete the upload.'
       );
     }
-    mediaId = authorization.media.id;
-    record({ stage: 'authorized', mediaId });
 
-    if (authorization.upload) {
-      const source = await fetch(operation.media.uri, { signal });
-      check();
-      if (!source.ok) throw new Error('The selected file could not be read.');
-      const blob = await source.blob();
-      check();
-      const formData = new FormData();
-      Object.entries(authorization.upload.fields).forEach(([key, value]) => {
-        formData.append(key, value);
-      });
-      formData.append('file', blob as any, metadata.fileName);
-
-      const transfer = await fetch(authorization.upload.url, {
-        method: 'POST',
-        body: formData,
-        signal,
-      });
-      check();
-      if (!transfer.ok) {
-        throw new Error(`Media transfer failed (${transfer.status}).`);
-      }
-    }
-    record({ stage: 'transferred' });
+    record({ stage: 'completed', completedMedia });
+    return { ...completedMedia, clientUploadId };
+  } catch (error) {
+    trackUploadFailure(error, purpose, step, owner);
+    throw error;
   }
-
-  // Stage 3: completion. A failure here keeps stage 'transferred', so a retry
-  // goes straight back to this call.
-  const { data: completedMedia, error: completionError } = await api.POST(
-    '/v1/media/uploads/{mediaId}/complete',
-    { params: { path: { mediaId: mediaId! } }, signal }
-  );
-  check();
-
-  if (completionError || !completedMedia || completedMedia.status !== 'ready') {
-    throw new Error(
-      errorMessage(completionError, 'The server could not complete the upload.')
-    );
-  }
-
-  record({ stage: 'completed', completedMedia });
-  return { ...completedMedia, clientUploadId };
 }
 
 /** Assign an uploaded image as the signed-in account's avatar. */
@@ -284,17 +352,29 @@ export async function assignProfileAvatar(
   assertSessionOwnerCurrent(owner);
   throwIfAborted(signal);
 
-  const { data, error } = await api.PUT('/v1/me/avatar', {
-    body: { mediaId },
-    signal,
-  });
+  try {
+    const { data, error, response } = await api.PUT('/v1/me/avatar', {
+      body: { mediaId },
+      signal,
+    });
 
-  // Validate ownership immediately before the caller writes the result.
-  assertSessionOwnerCurrent(owner);
-  if (error || !data) {
-    throw new Error(
-      errorMessage(error, 'The server could not assign the avatar.')
+    // Validate ownership immediately before the caller writes the result.
+    assertSessionOwnerCurrent(owner);
+    if (error || !data) {
+      throw toApiError(
+        error,
+        response,
+        'The server could not assign the avatar.'
+      );
+    }
+    trackEvent(
+      'media_upload_stage',
+      { purpose: 'profile_avatar', stage: 'assigned' },
+      owner
     );
+    return data;
+  } catch (error) {
+    trackUploadFailure(error, 'profile_avatar', 'assigned', owner);
+    throw error;
   }
-  return data;
 }

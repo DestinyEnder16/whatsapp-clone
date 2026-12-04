@@ -4,6 +4,7 @@ import {
   isSessionOwnerCurrent,
 } from '@/core/session/sessionOwner';
 import { useAuthStore } from '@/core/store/useAuthStore';
+import { trackEvent } from '@/services/analytics';
 import { AppText, AppTextInput, BackButton, Button } from '@/shared/components';
 import Heading from '@/shared/components/Heading';
 import Screen from '@/shared/components/Screen';
@@ -34,7 +35,12 @@ export function ProfileSetupScreen() {
       {
         onSuccess: (updatedUser) => {
           if (!isSessionOwnerCurrent(owner)) return;
+          // Going back and saving the name again is not a second sign-up.
+          const wasComplete = useAuthStore.getState().user?.profileComplete;
           setUser(updatedUser);
+          if (updatedUser.profileComplete && !wasComplete) {
+            trackEvent('sign_up', { method: 'phone_otp' }, owner);
+          }
 
           toast.success(
             'Profile Created',

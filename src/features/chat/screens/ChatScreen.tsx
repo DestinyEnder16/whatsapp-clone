@@ -32,7 +32,7 @@ import {
 import { formatLastActive } from '../utils/formatLastActive';
 
 export function ChatScreen() {
-  const { colors, isDark } = useAppTheme();
+  const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
 
   const {

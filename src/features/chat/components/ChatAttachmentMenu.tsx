@@ -53,7 +53,7 @@ export function ChatAttachmentMenu({
           });
         }
       }
-    } catch (e: any) {
+    } catch {
       toast.error('Error', 'Could not open image library');
     }
   };
@@ -89,7 +89,7 @@ export function ChatAttachmentMenu({
           });
         }
       }
-    } catch (e: any) {
+    } catch {
       toast.error('Error', 'Could not open camera');
     }
   };

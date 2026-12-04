@@ -31,6 +31,7 @@ import { TypingIndicator } from '../components/TypingIndicator';
 import { UnsentMessagesPanel } from '../components/UnsentMessagesPanel';
 import { useChatRoomDelivery } from '../hooks/useChatRoomDelivery';
 import { useChatRoomSocket } from '../hooks/useChatRoomSocket';
+import { useConversationOpened } from '../hooks/useConversationOpened';
 import { useChatDraftStore } from '../store/useChatDraftStore';
 import { formatMessageTime } from '../utils/formatChatDate';
 
@@ -204,6 +205,13 @@ export function ChatRoomScreen() {
     setPrevRoomKey(roomKey);
     setInputText(draft);
   }
+
+  useConversationOpened({
+    roomKey,
+    conversation: conversationData,
+    error: conversationError,
+    isIdValid,
+  });
 
   // Track the message count at first load so live arrivals can animate in.
   const [initialCount, setInitialCount] = useState<number | null>(null);

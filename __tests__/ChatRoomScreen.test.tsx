@@ -53,6 +53,7 @@ let mockParams: Record<string, string> = {};
 let mockCanGoBack = true;
 jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockParams,
+  useIsFocused: () => true,
   router: {
     back: jest.fn(),
     replace: jest.fn(),

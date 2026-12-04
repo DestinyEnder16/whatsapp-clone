@@ -1,6 +1,8 @@
 // Chatme - UI Kit
 // Re-exports palette from colors.js for full TypeScript type safety
 
+// The extension is needed: without it this file would import itself.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const { colors: baseColors } = require("./colors.js");
 
 export const colors = baseColors as {
